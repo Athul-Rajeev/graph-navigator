@@ -2,11 +2,11 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/qos.hpp>
+#include <std_msgs/msg/string.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
-#include <std_msgs/msg/string.hpp>
-#include <std_msgs/msg/bool.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2/LinearMath/Matrix3x3.h>
@@ -25,6 +25,7 @@ public:
 
 private:
     //Member Functions
+
     void odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
     void scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg);
     void goalCallback(const std_msgs::msg::String::SharedPtr msg);
@@ -37,16 +38,19 @@ private:
     void publishGraphMarkers(const std::vector<GraphNode>& nodes, const std::vector<GraphEdge>& edges);
 
     //tf
+
     std::shared_ptr<tf2_ros::Buffer> m_tfBuffer;
     std::shared_ptr<tf2_ros::TransformListener> m_tfListener;
 
     //Subscriptions
+
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr m_odomSub;
     rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr m_scanSub;
     rclcpp::Subscription<std_msgs::msg::String>::SharedPtr m_goalSub;
     rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr m_pauseSub;
     
     //Publishers
+
     rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr m_cmdVelPub;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr m_pathPub;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr m_graphMarkerPub;
@@ -56,6 +60,7 @@ private:
     rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr m_paramCallbackHandle;
 
     //Member Variables
+
     PurePursuitController m_controller;
     GraphmlParser m_parser;
     PathPlanner m_planner;

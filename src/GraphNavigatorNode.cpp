@@ -218,20 +218,22 @@ void GraphNavigatorNode::publishGraphMarkers(const std::vector<GraphNode>& nodes
     visualization_msgs::msg::MarkerArray markerArray;
     std::unordered_map<std::string, GraphNode> nodeMap;
 
+    // 1. Draw the Nodes (Spheres)
     visualization_msgs::msg::Marker nodeMarker;
-    nodeMarker.header.frame_id = "odom";
+    nodeMarker.header.frame_id = m_globalFrame;
     nodeMarker.header.stamp = this->get_clock()->now();
     nodeMarker.ns = "graph_nodes";
     nodeMarker.id = 0;
     nodeMarker.type = visualization_msgs::msg::Marker::SPHERE_LIST;
     nodeMarker.action = visualization_msgs::msg::Marker::ADD;
-    nodeMarker.scale.x = 0.1;
-    nodeMarker.scale.y = 0.1;
-    nodeMarker.scale.z = 0.1;
+    nodeMarker.scale.x = 0.15;
+    nodeMarker.scale.y = 0.15;
+    nodeMarker.scale.z = 0.15;
     nodeMarker.color.r = 0.0;
-    nodeMarker.color.g = 0.5;
+    nodeMarker.color.g = 0.6;
     nodeMarker.color.b = 1.0;
     nodeMarker.color.a = 1.0;
+    nodeMarker.lifetime = rclcpp::Duration::from_seconds(0);
 
     for (const auto& node : nodes)
     {
@@ -244,39 +246,83 @@ void GraphNavigatorNode::publishGraphMarkers(const std::vector<GraphNode>& nodes
     }
     markerArray.markers.push_back(nodeMarker);
 
+    // 2. Draw the Edges (Lines & Curves)
     visualization_msgs::msg::Marker edgeMarker;
-    edgeMarker.header.frame_id = "odom";
+    edgeMarker.header.frame_id = m_globalFrame;
     edgeMarker.header.stamp = this->get_clock()->now();
     edgeMarker.ns = "graph_edges";
     edgeMarker.id = 1;
     edgeMarker.type = visualization_msgs::msg::Marker::LINE_LIST;
     edgeMarker.action = visualization_msgs::msg::Marker::ADD;
-    edgeMarker.scale.x = 0.02;
+    edgeMarker.scale.x = 0.03; // Line thickness
     edgeMarker.color.r = 1.0;
     edgeMarker.color.g = 0.8;
     edgeMarker.color.b = 0.0;
     edgeMarker.color.a = 0.8;
+    edgeMarker.lifetime = rclcpp::Duration::from_seconds(0);
 
     for (const auto& edge : edges)
     {
-        if (nodeMap.find(edge.source) != nodeMap.end() && nodeMap.find(edge.target) != nodeMap.end())
+        if (nodeMap.find(edge.source) == nodeMap.end() || nodeMap.find(edge.target) == nodeMap.end())
         {
-            geometry_msgs::msg::Point p1;
-            p1.x = nodeMap[edge.source].x;
-            p1.y = nodeMap[edge.source].y;
+            continue;
+        }
+
+        GraphNode startNode = nodeMap[edge.source];
+        GraphNode endNode = nodeMap[edge.target];
+
+        if (edge.isBezier)
+        {
+            // Draw smooth curve using 20 segments
+            int numSamples = 20;
+            double prevX = startNode.x;
+            double prevY = startNode.y;
+
+            for (int i = 1; i <= numSamples; ++i)
+            {
+                double t = static_cast<double>(i) / static_cast<double>(numSamples);
+                double u = 1.0 - t;
+                
+                // Cubic Bezier interpolation
+                double currX = (u * u * u) * startNode.x + 3.0 * (u * u) * t * edge.cx1 + 3.0 * u * (t * t) * edge.cx2 + (t * t * t) * endNode.x;
+                double currY = (u * u * u) * startNode.y + 3.0 * (u * u) * t * edge.cy1 + 3.0 * u * (t * t) * edge.cy2 + (t * t * t) * endNode.y;
+
+                geometry_msgs::msg::Point p1, p2;
+                p1.x = prevX;
+                p1.y = prevY;
+                p1.z = 0.0;
+
+                p2.x = currX;
+                p2.y = currY;
+                p2.z = 0.0;
+
+                edgeMarker.points.push_back(p1);
+                edgeMarker.points.push_back(p2);
+
+                prevX = currX;
+                prevY = currY;
+            }
+        }
+        else
+        {
+            // Draw straight line
+            geometry_msgs::msg::Point p1, p2;
+            p1.x = startNode.x;
+            p1.y = startNode.y;
             p1.z = 0.0;
 
-            geometry_msgs::msg::Point p2;
-            p2.x = nodeMap[edge.target].x;
-            p2.y = nodeMap[edge.target].y;
+            p2.x = endNode.x;
+            p2.y = endNode.y;
             p2.z = 0.0;
 
             edgeMarker.points.push_back(p1);
             edgeMarker.points.push_back(p2);
         }
     }
+    
     markerArray.markers.push_back(edgeMarker);
 
+    // 3. Publish once (Latched)
     m_graphMarkerPub->publish(markerArray);
 }
 
@@ -312,11 +358,12 @@ void GraphNavigatorNode::controlLoop()
 void GraphNavigatorNode::publishPPTMarkers()
 {
     visualization_msgs::msg::MarkerArray markerArray;
+    auto currentTime = this->get_clock()->now();
 
-    // Marker 1: Line from robot to goal (Tracking visualizer) 
+    // Marker 1: The planned path (Tracking visualizer)
     visualization_msgs::msg::Marker trackingMarker;
     trackingMarker.header.frame_id = m_globalFrame;
-    trackingMarker.header.stamp = this->get_clock()->now();
+    trackingMarker.header.stamp = currentTime;
     trackingMarker.ns = "ppt_tracking";
     trackingMarker.id = 0;
     trackingMarker.type = visualization_msgs::msg::Marker::LINE_STRIP;
@@ -326,30 +373,35 @@ void GraphNavigatorNode::publishPPTMarkers()
     trackingMarker.color.g = 0.0;
     trackingMarker.color.b = 1.0;
     trackingMarker.color.a = 1.0;
+    trackingMarker.lifetime = rclcpp::Duration::from_seconds(0.2);
 
-    geometry_msgs::msg::Point robotPoint;
-    robotPoint.x = m_currentX;
-    robotPoint.y = m_currentY;
+    for (const auto& wp : m_currentPath)
+    {
+        geometry_msgs::msg::Point p;
+        p.x = wp.x;
+        p.y = wp.y;
+        p.z = 0.0;
+        trackingMarker.points.push_back(p);
+    }
     
-    geometry_msgs::msg::Point goalPoint;
-    goalPoint.x = m_currentPath.back().x;
-    goalPoint.y = m_currentPath.back().y;
-
-    trackingMarker.points.push_back(robotPoint);
-    trackingMarker.points.push_back(goalPoint);
     markerArray.markers.push_back(trackingMarker);
 
     // Marker 2: Dynamic velocity sphere (Grows based on current speed)
     visualization_msgs::msg::Marker velocityMarker;
     velocityMarker.header.frame_id = m_globalFrame;
-    velocityMarker.header.stamp = this->get_clock()->now();
+    velocityMarker.header.stamp = currentTime;
     velocityMarker.ns = "ppt_velocity_indicator";
     velocityMarker.id = 1;
     velocityMarker.type = visualization_msgs::msg::Marker::SPHERE;
     velocityMarker.action = visualization_msgs::msg::Marker::ADD;
+    
+    geometry_msgs::msg::Point robotPoint;
+    robotPoint.x = m_currentX;
+    robotPoint.y = m_currentY;
+    robotPoint.z = 0.0;
+    
     velocityMarker.pose.position = robotPoint;
     
-    // Scale sphere based on speed, with a minimum size so it doesn't disappear
     double scale = std::max(0.1, std::abs(m_currentLinearVel) * 1.5);
     velocityMarker.scale.x = scale;
     velocityMarker.scale.y = scale;
@@ -359,8 +411,34 @@ void GraphNavigatorNode::publishPPTMarkers()
     velocityMarker.color.g = 1.0;
     velocityMarker.color.b = 0.5;
     velocityMarker.color.a = 0.5;
+    velocityMarker.lifetime = rclcpp::Duration::from_seconds(0.2);
     
     markerArray.markers.push_back(velocityMarker);
+
+    // Marker 3: Lookahead target point (Visualizes what the robot is steering towards)
+    visualization_msgs::msg::Marker lookaheadMarker;
+    lookaheadMarker.header.frame_id = m_globalFrame;
+    lookaheadMarker.header.stamp = currentTime;
+    lookaheadMarker.ns = "ppt_lookahead";
+    lookaheadMarker.id = 2;
+    lookaheadMarker.type = visualization_msgs::msg::Marker::CUBE;
+    lookaheadMarker.action = visualization_msgs::msg::Marker::ADD;
+
+    Waypoint targetWp = m_controller.getTargetWaypoint();
+    lookaheadMarker.pose.position.x = targetWp.x;
+    lookaheadMarker.pose.position.y = targetWp.y;
+    lookaheadMarker.pose.position.z = 0.0;
+
+    lookaheadMarker.scale.x = 0.15;
+    lookaheadMarker.scale.y = 0.15;
+    lookaheadMarker.scale.z = 0.15;
+    lookaheadMarker.color.r = 1.0; 
+    lookaheadMarker.color.g = 0.2;
+    lookaheadMarker.color.b = 0.2;
+    lookaheadMarker.color.a = 1.0;
+    lookaheadMarker.lifetime = rclcpp::Duration::from_seconds(0.2);
+
+    markerArray.markers.push_back(lookaheadMarker);
 
     m_pptMarkerPub->publish(markerArray);
 }

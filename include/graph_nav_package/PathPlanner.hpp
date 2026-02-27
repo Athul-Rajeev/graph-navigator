@@ -17,6 +17,11 @@ struct GraphEdge
     std::string source;
     std::string target;
     bool isBidirectional;
+    bool isBezier;
+    double cx1;
+    double cy1;
+    double cx2;
+    double cy2;
 };
 
 class PathPlanner
@@ -33,10 +38,17 @@ private:
     {
         std::string targetId;
         double weight;
+        bool isBezier;
+        double cx1;
+        double cy1;
+        double cx2;
+        double cy2;
     };
 
     std::unordered_map<std::string, GraphNode> m_nodes;
     std::unordered_map<std::string, std::vector<AdjacencyEdge>> m_adjacencyList;
 
     double calculateDistance(double x1, double y1, double x2, double y2);
+    double calculateBezierLength(double startX, double startY, double cx1, double cy1, double cx2, double cy2, double endX, double endY);
+    std::vector<Waypoint> sampleBezier(double startX, double startY, double cx1, double cy1, double cx2, double cy2, double endX, double endY, int numSamples);
 };
