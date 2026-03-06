@@ -32,6 +32,10 @@ std::vector<Waypoint> PathPlanner::sampleBezier(double startX, double startY, do
         wp.y = uuu * startY + 3.0 * uu * t * cy1 + 3.0 * u * tt * cy2 + ttt * endY;
         wp.yaw = 0.0; 
         
+        wp.curvature = 0.0;
+        wp.distanceFromStart = 0.0;
+        wp.targetVelocity = 0.0;
+        
         points.push_back(wp);
     }
     
@@ -182,6 +186,11 @@ std::vector<Waypoint> PathPlanner::findShortestPath(const std::string& startId, 
     startWp.x = m_nodes[idPath[0]].x;
     startWp.y = m_nodes[idPath[0]].y;
     startWp.yaw = 0.0;
+    
+    startWp.curvature = 0.0;
+    startWp.distanceFromStart = 0.0;
+    startWp.targetVelocity = 0.0;
+    
     finalPath.push_back(startWp);
 
     for (size_t i = 0; i < idPath.size() - 1; ++i)
@@ -225,6 +234,11 @@ std::vector<Waypoint> PathPlanner::findShortestPath(const std::string& startId, 
                 wp.x = startX + t * (endX - startX);
                 wp.y = startY + t * (endY - startY);
                 wp.yaw = 0.0;
+
+                wp.curvature = 0.0;
+                wp.distanceFromStart = 0.0;
+                wp.targetVelocity = 0.0;
+                
                 finalPath.push_back(wp);
             }
         }

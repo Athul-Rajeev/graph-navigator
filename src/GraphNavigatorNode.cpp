@@ -23,11 +23,15 @@ GraphNavigatorNode::GraphNavigatorNode() : Node("graph_navigator_node"), m_contr
     double minLookahead       = this->declare_parameter("min_lookahead", 0.5);
     double maxLookahead       = this->declare_parameter("max_lookahead", 1.5);
     double decelerationRadius = this->declare_parameter("deceleration_radius", 1.0);
+    double maxLinearAcc  = this->declare_parameter("max_linear_acceleration", 0.5);
+    double maxLinearDec  = this->declare_parameter("max_linear_deceleration", 0.5);
+    double maxLateralAcc = this->declare_parameter("max_lateral_acceleration", 0.8);
     std::string graphmlPath   = this->declare_parameter("graphml_path", "data/path.graphml");
 
     m_controller.setVelocityLimits(maxLinearVelocity, minLinearVelocity, maxAngularVelocity);
     m_controller.setLookaheadParams(minLookahead, maxLookahead, 0.5, 0.8);
     m_controller.setDecelerationParams(decelerationRadius, 0.15, 0.05);
+    m_controller.setKinematicLimits(maxLinearAcc, maxLinearDec, maxLateralAcc);
 
     // TF2 Setup 
     m_tfBuffer   = std::make_shared<tf2_ros::Buffer>(this->get_clock());
@@ -182,6 +186,14 @@ rcl_interfaces::msg::SetParametersResult GraphNavigatorNode::parametersCallback(
         else if (param.get_name() == "max_angular_velocity" && param.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE)
         {
             m_controller.setMaxAngularVelocity(param.as_double());
+        }
+        else if (param.get_name() == "max_linear_acceleration" || param.get_name() == "max_linear_deceleration" || param.get_name() == "max_lateral_acceleration")
+        {
+            double acc = param.get_name() == "max_linear_acceleration" ? param.as_double() : this->get_parameter("max_linear_acceleration").as_double();
+            double dec = param.get_name() == "max_linear_deceleration" ? param.as_double() : this->get_parameter("max_linear_deceleration").as_double();
+            double lat = param.get_name() == "max_lateral_acceleration" ? param.as_double() : this->get_parameter("max_lateral_acceleration").as_double();
+            
+            m_controller.setKinematicLimits(acc, dec, lat);
         }
     }
     
