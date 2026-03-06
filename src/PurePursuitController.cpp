@@ -1,5 +1,4 @@
 #include "PurePursuitController.hpp"
-#include <iostream>
 
 PurePursuitController::PurePursuitController()
 {

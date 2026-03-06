@@ -30,7 +30,7 @@ public:
     PathPlanner();
     
     void buildGraph(const std::vector<GraphNode>& nodes, const std::vector<GraphEdge>& edges);
-    std::vector<Waypoint> findShortestPath(const std::string& startId, const std::string& targetId);
+    std::vector<std::vector<Waypoint>> findShortestPath(const std::string& startId, const std::string& targetId, double sharpTurnThreshold = 0.785); // 0.785 rad is ~45 degrees
     std::string getNearestNodeId(double currentX, double currentY);
 
 private:
@@ -50,5 +50,6 @@ private:
 
     double calculateDistance(double x1, double y1, double x2, double y2);
     double calculateBezierLength(double startX, double startY, double cx1, double cy1, double cx2, double cy2, double endX, double endY);
+    double shortestAngularDistance(double fromAngle, double toAngle);
     std::vector<Waypoint> sampleBezier(double startX, double startY, double cx1, double cy1, double cx2, double cy2, double endX, double endY, int numSamples);
 };

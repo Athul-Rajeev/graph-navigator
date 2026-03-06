@@ -14,6 +14,7 @@ find_package(std_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
+find_package(interactive_markers REQUIRED)
 
 include_directories(include/graph_nav_package)
 
@@ -39,6 +40,7 @@ ament_target_dependencies(graph_navigator_node
   tf2
   tf2_geometry_msgs
   visualization_msgs
+  interactive_markers
 )
 
 install(TARGETS graph_navigator_node

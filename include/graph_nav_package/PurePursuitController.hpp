@@ -1,6 +1,7 @@
 #ifndef PURE_PURSUIT_CONTROLLER_HPP
 #define PURE_PURSUIT_CONTROLLER_HPP
 
+#include <iostream>
 #include <vector>
 #include <cmath>
 #include <algorithm>

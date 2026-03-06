@@ -2,6 +2,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/qos.hpp>
+#include <queue>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
@@ -14,6 +15,8 @@
 #include <tf2_ros/transform_listener.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
+#include <interactive_markers/interactive_marker_server.hpp>
+#include <interactive_markers/menu_handler.hpp>
 #include "PurePursuitController.hpp"
 #include "GraphmlParser.hpp"
 #include "PathPlanner.hpp"
@@ -33,9 +36,9 @@ private:
     bool checkGoalOvershoot();
     void publishPPTMarkers();
     void controlLoop();
-    rcl_interfaces::msg::SetParametersResult parametersCallback(const std::vector<rclcpp::Parameter>& parameters);
-    
     void publishGraphMarkers(const std::vector<GraphNode>& nodes, const std::vector<GraphEdge>& edges);
+    void processMenuFeedback(const visualization_msgs::msg::InteractiveMarkerFeedback::ConstSharedPtr& feedback);
+    rcl_interfaces::msg::SetParametersResult parametersCallback(const std::vector<rclcpp::Parameter>& parameters);
 
     //tf
 
@@ -75,5 +78,8 @@ private:
     bool m_goalOvershot;
     std::string m_globalFrame;
     std::string m_robotBaseFrame;
+    std::queue<std::vector<Waypoint>> m_pathQueue;
     std::vector<Waypoint> m_currentPath;
+    std::shared_ptr<interactive_markers::InteractiveMarkerServer> m_interactiveServer;
+    interactive_markers::MenuHandler m_menuHandler;
 };

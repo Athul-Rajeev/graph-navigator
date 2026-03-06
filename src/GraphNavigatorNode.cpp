@@ -13,7 +13,7 @@ GraphNavigatorNode::GraphNavigatorNode() : Node("graph_navigator_node"), m_contr
     m_goalOvershot      = false;
 
     // Frame IDs
-    m_globalFrame    = this->declare_parameter("global_frame", "odom");
+    m_globalFrame    = this->declare_parameter("global_frame", "map");
     m_robotBaseFrame = this->declare_parameter("robot_base_frame", "base_link");
 
     // Controller Parameters
@@ -36,6 +36,19 @@ GraphNavigatorNode::GraphNavigatorNode() : Node("graph_navigator_node"), m_contr
     // TF2 Setup 
     m_tfBuffer   = std::make_shared<tf2_ros::Buffer>(this->get_clock());
     m_tfListener = std::make_shared<tf2_ros::TransformListener>(*m_tfBuffer);
+
+    // Initialize Interactive Marker Server (Updated for modern ROS 2)
+    m_interactiveServer = std::make_shared<interactive_markers::InteractiveMarkerServer>(
+        "graph_nodes",
+        this->get_node_base_interface(),
+        this->get_node_clock_interface(),
+        this->get_node_logging_interface(),
+        this->get_node_topics_interface(),
+        this->get_node_services_interface()
+    );
+
+    // Setup Context Menu
+    m_menuHandler.insert("Send Goal to this node", std::bind(&GraphNavigatorNode::processMenuFeedback, this, std::placeholders::_1));
 
     //Parse the raw nodes and edges from the GraphML file
     std::vector<GraphNode> nodes = m_parser.parseNodes(graphmlPath);
@@ -84,32 +97,48 @@ void GraphNavigatorNode::goalCallback(const std_msgs::msg::String::SharedPtr msg
 
     std::string targetNodeId = msg->data;
     std::string startNodeId = m_planner.getNearestNodeId(m_currentX, m_currentY);
-    std::vector<Waypoint> coarsePath = m_planner.findShortestPath(startNodeId, targetNodeId);
     
-    RCLCPP_INFO(this->get_logger(), "[DEBUG] Planning path from %s to %s", startNodeId.c_str(), targetNodeId.c_str());
+    // 0.785 is roughly 45 degrees. You can tweak this!
+    std::vector<std::vector<Waypoint>> segmentedPaths = m_planner.findShortestPath(startNodeId, targetNodeId, 0.785); 
+    
+    RCLCPP_INFO(this->get_logger(), "[DEBUG] Planning path from %s to %s. Total Segments: %zu", startNodeId.c_str(), targetNodeId.c_str(), segmentedPaths.size());
 
-    if (coarsePath.empty())
+    if (segmentedPaths.empty() || segmentedPaths[0].empty())
     {
         RCLCPP_ERROR(this->get_logger(), "[DEBUG] Failed to find a valid path to target node!");
         return;
     }
 
-    m_currentPath = coarsePath;
-    m_goalOvershot = false; // Reset latching on new goal
-    m_controller.setPath(coarsePath);
+    // Clear existing queue and load the new segments, swapping forces the queue to be deallocated and take the emptyQueues newly allocated memory
+    std::queue<std::vector<Waypoint>> emptyQueue;
+    std::swap(m_pathQueue, emptyQueue);
 
-    // Publish the path for RViz
+    for (const auto& segment : segmentedPaths)
+    {
+        m_pathQueue.push(segment);
+    }
+
+    // Pop the first segment to start navigating
+    m_currentPath = m_pathQueue.front();
+    m_pathQueue.pop();
+    m_goalOvershot = false; 
+    m_controller.setPath(m_currentPath);
+
+    // Publish the FULL path for RViz
     nav_msgs::msg::Path pathMsg;
     pathMsg.header.stamp = this->get_clock()->now();
     pathMsg.header.frame_id = m_globalFrame;
 
-    for (const auto& wp : coarsePath)
+    for (const auto& segment : segmentedPaths)
     {
-        geometry_msgs::msg::PoseStamped pose;
-        pose.header = pathMsg.header;
-        pose.pose.position.x = wp.x;
-        pose.pose.position.y = wp.y;
-        pathMsg.poses.push_back(pose);
+        for (const auto& wp : segment)
+        {
+            geometry_msgs::msg::PoseStamped pose;
+            pose.header = pathMsg.header;
+            pose.pose.position.x = wp.x;
+            pose.pose.position.y = wp.y;
+            pathMsg.poses.push_back(pose);
+        }
     }
     m_pathPub->publish(pathMsg);
 }
@@ -202,17 +231,10 @@ rcl_interfaces::msg::SetParametersResult GraphNavigatorNode::parametersCallback(
 
 void GraphNavigatorNode::odomCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
 {
-    m_currentX = msg->pose.pose.position.x;
-    m_currentY = msg->pose.pose.position.y;
+    // ONLY extract velocity from odometry. 
+    // Pose will be handled by TF lookups in the control loop.
     m_currentLinearVel = msg->twist.twist.linear.x;
     m_currentAngularVel = msg->twist.twist.angular.z;
-
-    tf2::Quaternion quaternion(msg->pose.pose.orientation.x, msg->pose.pose.orientation.y, msg->pose.pose.orientation.z, msg->pose.pose.orientation.w);
-    tf2::Matrix3x3 matrix(quaternion);
-    
-    double roll, pitch, yaw;
-    matrix.getRPY(roll, pitch, yaw);
-    m_currentYaw = yaw;
 
     m_odomReceived = true;
 }
@@ -230,43 +252,82 @@ void GraphNavigatorNode::publishGraphMarkers(const std::vector<GraphNode>& nodes
     visualization_msgs::msg::MarkerArray markerArray;
     std::unordered_map<std::string, GraphNode> nodeMap;
 
-    // 1. Draw the Nodes (Spheres)
-    visualization_msgs::msg::Marker nodeMarker;
-    nodeMarker.header.frame_id = m_globalFrame;
-    nodeMarker.header.stamp = this->get_clock()->now();
-    nodeMarker.ns = "graph_nodes";
-    nodeMarker.id = 0;
-    nodeMarker.type = visualization_msgs::msg::Marker::SPHERE_LIST;
-    nodeMarker.action = visualization_msgs::msg::Marker::ADD;
-    nodeMarker.scale.x = 0.15;
-    nodeMarker.scale.y = 0.15;
-    nodeMarker.scale.z = 0.15;
-    nodeMarker.color.r = 0.0;
-    nodeMarker.color.g = 0.6;
-    nodeMarker.color.b = 1.0;
-    nodeMarker.color.a = 1.0;
-    nodeMarker.lifetime = rclcpp::Duration::from_seconds(0);
+    auto currentTime = this->get_clock()->now();
 
+    // 1. Clear existing interactive markers
+    m_interactiveServer->clear();
+
+    // 2. Draw Interactive Nodes (Spheres + Text)
     for (const auto& node : nodes)
     {
-        geometry_msgs::msg::Point p;
-        p.x = node.x;
-        p.y = node.y;
-        p.z = 0.0;
-        nodeMarker.points.push_back(p);
         nodeMap[node.id] = node;
-    }
-    markerArray.markers.push_back(nodeMarker);
 
-    // 2. Draw the Edges (Lines & Curves)
+        visualization_msgs::msg::InteractiveMarker intMarker;
+        intMarker.header.frame_id = m_globalFrame;
+        intMarker.header.stamp = currentTime;
+        intMarker.name = node.id;
+        intMarker.description = ""; 
+        intMarker.pose.position.x = node.x;
+        intMarker.pose.position.y = node.y;
+        intMarker.pose.position.z = 0.0;
+        intMarker.pose.orientation.x = 0.0;
+        intMarker.pose.orientation.y = 0.0;
+        intMarker.pose.orientation.z = 0.0;
+        intMarker.pose.orientation.w = 1.0;
+
+        visualization_msgs::msg::Marker sphereMarker;
+        sphereMarker.type = visualization_msgs::msg::Marker::SPHERE;
+        sphereMarker.pose.orientation.w = 1.0;
+        sphereMarker.scale.x = 0.15;
+        sphereMarker.scale.y = 0.15;
+        sphereMarker.scale.z = 0.15;
+        sphereMarker.color.r = 0.0;
+        sphereMarker.color.g = 0.6;
+        sphereMarker.color.b = 1.0;
+        sphereMarker.color.a = 1.0;
+
+        visualization_msgs::msg::Marker textMarker;
+        textMarker.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
+        textMarker.pose.orientation.w = 1.0;
+        textMarker.text = node.id;
+        textMarker.pose.position.z = 0.2; 
+        textMarker.scale.z = 0.10; 
+        textMarker.color.r = 1.0;
+        textMarker.color.g = 1.0;
+        textMarker.color.b = 1.0;
+        textMarker.color.a = 1.0;
+
+        visualization_msgs::msg::InteractiveMarkerControl control;
+        // CHANGED: Use MENU instead of BUTTON
+        control.interaction_mode = visualization_msgs::msg::InteractiveMarkerControl::MENU;
+        control.name = "menu_control";
+        control.always_visible = true;
+        control.markers.push_back(sphereMarker);
+        control.markers.push_back(textMarker);
+
+        intMarker.controls.push_back(control);
+
+        m_interactiveServer->insert(intMarker);
+        
+        // CHANGED: Apply the menu handler to this specific marker
+        m_menuHandler.apply(*m_interactiveServer, intMarker.name);
+    }
+
+    m_interactiveServer->applyChanges();
+
+    // 3. Draw the Static Edges (Lines & Curves)
     visualization_msgs::msg::Marker edgeMarker;
     edgeMarker.header.frame_id = m_globalFrame;
-    edgeMarker.header.stamp = this->get_clock()->now();
+    edgeMarker.header.stamp = currentTime;
     edgeMarker.ns = "graph_edges";
     edgeMarker.id = 1;
     edgeMarker.type = visualization_msgs::msg::Marker::LINE_LIST;
     edgeMarker.action = visualization_msgs::msg::Marker::ADD;
-    edgeMarker.scale.x = 0.03; // Line thickness
+    edgeMarker.pose.orientation.x = 0.0;
+    edgeMarker.pose.orientation.y = 0.0;
+    edgeMarker.pose.orientation.z = 0.0;
+    edgeMarker.pose.orientation.w = 1.0;
+    edgeMarker.scale.x = 0.03; 
     edgeMarker.color.r = 1.0;
     edgeMarker.color.g = 0.8;
     edgeMarker.color.b = 0.0;
@@ -285,7 +346,6 @@ void GraphNavigatorNode::publishGraphMarkers(const std::vector<GraphNode>& nodes
 
         if (edge.isBezier)
         {
-            // Draw smooth curve using 20 segments
             int numSamples = 20;
             double prevX = startNode.x;
             double prevY = startNode.y;
@@ -295,7 +355,6 @@ void GraphNavigatorNode::publishGraphMarkers(const std::vector<GraphNode>& nodes
                 double t = static_cast<double>(i) / static_cast<double>(numSamples);
                 double u = 1.0 - t;
                 
-                // Cubic Bezier interpolation
                 double currX = (u * u * u) * startNode.x + 3.0 * (u * u) * t * edge.cx1 + 3.0 * u * (t * t) * edge.cx2 + (t * t * t) * endNode.x;
                 double currY = (u * u * u) * startNode.y + 3.0 * (u * u) * t * edge.cy1 + 3.0 * u * (t * t) * edge.cy2 + (t * t * t) * endNode.y;
 
@@ -317,7 +376,6 @@ void GraphNavigatorNode::publishGraphMarkers(const std::vector<GraphNode>& nodes
         }
         else
         {
-            // Draw straight line
             geometry_msgs::msg::Point p1, p2;
             p1.x = startNode.x;
             p1.y = startNode.y;
@@ -333,18 +391,56 @@ void GraphNavigatorNode::publishGraphMarkers(const std::vector<GraphNode>& nodes
     }
     
     markerArray.markers.push_back(edgeMarker);
-
-    // 3. Publish once (Latched)
     m_graphMarkerPub->publish(markerArray);
+}
+
+void GraphNavigatorNode::processMenuFeedback(const visualization_msgs::msg::InteractiveMarkerFeedback::ConstSharedPtr& feedback)
+{
+    // The MenuHandler already verifies this was a menu click before calling this function.
+    RCLCPP_INFO(this->get_logger(), "[DEBUG] Goal commanded to node via menu: %s", feedback->marker_name.c_str());
+    
+    auto goalMsg = std::make_shared<std_msgs::msg::String>();
+    goalMsg->data = feedback->marker_name;
+    
+    goalCallback(goalMsg);
 }
 
 void GraphNavigatorNode::controlLoop()
 {
     if (!m_odomReceived)
     {
-        return;
+        return; // Still wait for at least one odom message for velocity
     }
 
+    // 1. Get the absolute map-based position via TF2
+    try
+    {
+        geometry_msgs::msg::TransformStamped transformStamped = m_tfBuffer->lookupTransform(
+            m_globalFrame, m_robotBaseFrame, tf2::TimePointZero);
+
+        m_currentX = transformStamped.transform.translation.x;
+        m_currentY = transformStamped.transform.translation.y;
+
+        tf2::Quaternion q(
+            transformStamped.transform.rotation.x,
+            transformStamped.transform.rotation.y,
+            transformStamped.transform.rotation.z,
+            transformStamped.transform.rotation.w);
+        tf2::Matrix3x3 m(q);
+        
+        double roll, pitch, yaw;
+        m.getRPY(roll, pitch, yaw);
+        m_currentYaw = yaw;
+    }
+    catch (const tf2::TransformException& ex)
+    {
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000, 
+            "[DEBUG] Waiting for transform from %s to %s: %s", 
+            m_globalFrame.c_str(), m_robotBaseFrame.c_str(), ex.what());
+        return; 
+    }
+
+    // 2. Proceed with control logic
     geometry_msgs::msg::TwistStamped cmdVelMsg;
     cmdVelMsg.header.stamp = this->get_clock()->now();
     cmdVelMsg.header.frame_id = m_robotBaseFrame;
@@ -356,6 +452,15 @@ void GraphNavigatorNode::controlLoop()
     
     m_controller.computeCommand(m_currentX, m_currentY, m_currentYaw, m_currentLinearVel, m_currentAngularVel, eStopActive, linearVelocity, angularVelocity);
     
+    if (m_controller.isPathComplete() && !m_pathQueue.empty())
+    {
+        RCLCPP_INFO(this->get_logger(), "[DEBUG] Sharp turn node reached. Loading next path segment.");
+        m_currentPath = m_pathQueue.front();
+        m_pathQueue.pop();
+        m_goalOvershot = false;
+        m_controller.setPath(m_currentPath);
+    }
+
     cmdVelMsg.twist.linear.x = linearVelocity;
     cmdVelMsg.twist.angular.z = angularVelocity;
 

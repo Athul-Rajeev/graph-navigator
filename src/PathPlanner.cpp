@@ -118,13 +118,13 @@ void PathPlanner::buildGraph(const std::vector<GraphNode>& nodes, const std::vec
     }
 }
 
-std::vector<Waypoint> PathPlanner::findShortestPath(const std::string& startId, const std::string& targetId)
+std::vector<std::vector<Waypoint>> PathPlanner::findShortestPath(const std::string& startId, const std::string& targetId, double sharpTurnThreshold)
 {
-    std::vector<Waypoint> finalPath;
+    std::vector<std::vector<Waypoint>> segmentedPaths;
     
     if (m_nodes.find(startId) == m_nodes.end() || m_nodes.find(targetId) == m_nodes.end())
     {
-        return finalPath;
+        return segmentedPaths;
     }
 
     std::unordered_map<std::string, double> distances;
@@ -167,7 +167,7 @@ std::vector<Waypoint> PathPlanner::findShortestPath(const std::string& startId, 
 
     if (distances[targetId] == std::numeric_limits<double>::infinity())
     {
-        return finalPath;
+        return segmentedPaths;
     }
 
     std::string current = targetId;
@@ -186,12 +186,12 @@ std::vector<Waypoint> PathPlanner::findShortestPath(const std::string& startId, 
     startWp.x = m_nodes[idPath[0]].x;
     startWp.y = m_nodes[idPath[0]].y;
     startWp.yaw = 0.0;
-    
     startWp.curvature = 0.0;
     startWp.distanceFromStart = 0.0;
     startWp.targetVelocity = 0.0;
     
-    finalPath.push_back(startWp);
+    std::vector<Waypoint> currentSegment;
+    currentSegment.push_back(startWp);
 
     for (size_t i = 0; i < idPath.size() - 1; ++i)
     {
@@ -210,51 +210,110 @@ std::vector<Waypoint> PathPlanner::findShortestPath(const std::string& startId, 
             }
         }
 
+        std::vector<Waypoint> denseSegment;
+
         if (takenEdge.isBezier)
         {
             int samples = std::max(10, static_cast<int>(takenEdge.weight / 0.05)); 
-            std::vector<Waypoint> segment = sampleBezier(m_nodes[fromId].x, m_nodes[fromId].y, takenEdge.cx1, takenEdge.cy1, takenEdge.cx2, takenEdge.cy2, m_nodes[toId].x, m_nodes[toId].y, samples);
-            finalPath.insert(finalPath.end(), segment.begin(), segment.end());
+            denseSegment = sampleBezier(m_nodes[fromId].x, m_nodes[fromId].y, takenEdge.cx1, takenEdge.cy1, takenEdge.cx2, takenEdge.cy2, m_nodes[toId].x, m_nodes[toId].y, samples);
         }
         else
         {
-            // NEW LOGIC: Interpolate straight lines every ~5cm
-            double startX = m_nodes[fromId].x;
-            double startY = m_nodes[fromId].y;
-            double endX = m_nodes[toId].x;
-            double endY = m_nodes[toId].y;
-            
-            double dist = calculateDistance(startX, startY, endX, endY);
+            double dist = calculateDistance(m_nodes[fromId].x, m_nodes[fromId].y, m_nodes[toId].x, m_nodes[toId].y);
             int samples = std::max(2, static_cast<int>(dist / 0.05));
             
             for (int j = 1; j <= samples; ++j)
             {
                 double t = static_cast<double>(j) / static_cast<double>(samples);
                 Waypoint wp;
-                wp.x = startX + t * (endX - startX);
-                wp.y = startY + t * (endY - startY);
+                wp.x = m_nodes[fromId].x + t * (m_nodes[toId].x - m_nodes[fromId].x);
+                wp.y = m_nodes[fromId].y + t * (m_nodes[toId].y - m_nodes[fromId].y);
                 wp.yaw = 0.0;
-
                 wp.curvature = 0.0;
                 wp.distanceFromStart = 0.0;
                 wp.targetVelocity = 0.0;
+                denseSegment.push_back(wp);
+            }
+        }
+
+        currentSegment.insert(currentSegment.end(), denseSegment.begin(), denseSegment.end());
+
+        // Check if there is a next edge to compare against
+        if (i < idPath.size() - 2)
+        {
+            std::string nextId = idPath[i + 2];
+            AdjacencyEdge nextEdge;
+            for (const auto& adj : m_adjacencyList[toId])
+            {
+                if (adj.targetId == nextId)
+                {
+                    nextEdge = adj;
+                    break;
+                }
+            }
+
+            double incomingYaw = 0.0;
+            double outgoingYaw = 0.0;
+
+            if (takenEdge.isBezier)
+            {
+                incomingYaw = std::atan2(m_nodes[toId].y - takenEdge.cy2, m_nodes[toId].x - takenEdge.cx2);
+            }
+            else
+            {
+                incomingYaw = std::atan2(m_nodes[toId].y - m_nodes[fromId].y, m_nodes[toId].x - m_nodes[fromId].x);
+            }
+
+            if (nextEdge.isBezier)
+            {
+                outgoingYaw = std::atan2(nextEdge.cy1 - m_nodes[toId].y, nextEdge.cx1 - m_nodes[toId].x);
+            }
+            else
+            {
+                outgoingYaw = std::atan2(m_nodes[nextId].y - m_nodes[toId].y, m_nodes[nextId].x - m_nodes[toId].x);
+            }
+
+            double angleDiff = std::abs(shortestAngularDistance(incomingYaw, outgoingYaw));
+
+            // If the turn is sharp, finalize this segment and start a new one
+            if (angleDiff > sharpTurnThreshold)
+            {
+                for (size_t j = 0; j < currentSegment.size() - 1; ++j)
+                {
+                    currentSegment[j].yaw = std::atan2(currentSegment[j + 1].y - currentSegment[j].y, currentSegment[j + 1].x - currentSegment[j].x);
+                }
+                if (currentSegment.size() > 1)
+                {
+                    currentSegment.back().yaw = currentSegment[currentSegment.size() - 2].yaw;
+                }
                 
-                finalPath.push_back(wp);
+                segmentedPaths.push_back(currentSegment);
+                currentSegment.clear();
+                
+                Waypoint splitWp;
+                splitWp.x = m_nodes[toId].x;
+                splitWp.y = m_nodes[toId].y;
+                splitWp.yaw = 0.0;
+                splitWp.curvature = 0.0;
+                splitWp.distanceFromStart = 0.0;
+                splitWp.targetVelocity = 0.0;
+                currentSegment.push_back(splitWp);
             }
         }
     }
 
-    for (size_t i = 0; i < finalPath.size() - 1; ++i)
+    // Finish the final segment
+    for (size_t j = 0; j < currentSegment.size() - 1; ++j)
     {
-        finalPath[i].yaw = std::atan2(finalPath[i + 1].y - finalPath[i].y, finalPath[i + 1].x - finalPath[i].x);
+        currentSegment[j].yaw = std::atan2(currentSegment[j + 1].y - currentSegment[j].y, currentSegment[j + 1].x - currentSegment[j].x);
     }
-    
-    if (finalPath.size() > 1)
+    if (currentSegment.size() > 1)
     {
-        finalPath.back().yaw = finalPath[finalPath.size() - 2].yaw;
+        currentSegment.back().yaw = currentSegment[currentSegment.size() - 2].yaw;
     }
+    segmentedPaths.push_back(currentSegment);
 
-    return finalPath;
+    return segmentedPaths;
 }
 
 std::string PathPlanner::getNearestNodeId(double currentX, double currentY)
@@ -274,4 +333,14 @@ std::string PathPlanner::getNearestNodeId(double currentX, double currentY)
     }
 
     return nearestId;
+}
+
+double PathPlanner::shortestAngularDistance(double fromAngle, double toAngle)
+{
+    double result = std::fmod(toAngle - fromAngle + M_PI, 2.0 * M_PI);
+    if (result < 0.0)
+    {
+        result += 2.0 * M_PI;
+    }
+    return result - M_PI;
 }
