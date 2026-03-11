@@ -33,6 +33,7 @@ public:
     void setKinematicLimits(double linearAccLimit, double linearDecLimit, double lateralAccLimit);
     void setInPlaceRotationParams(double rotationTolerance, double rotationGain);
     void setReverseModeEnabled(bool enabled);
+    void setLookaheadCurvatureGain(double gain);
 
     bool isPathComplete() const;
     double getCrossTrackError() const;
@@ -80,6 +81,7 @@ private:
     bool m_enableReverse;
     bool m_isReversing;
     double m_crossTrackError;
+    double m_lookaheadCurvatureGain;
     
     size_t m_activeIndex;
     size_t m_goalIndex;

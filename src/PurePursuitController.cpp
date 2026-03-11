@@ -16,7 +16,7 @@ PurePursuitController::PurePursuitController()
     m_lateralAccLimit = 0.8;
     
     m_decelerationRadius = 1.0;
-    m_creepDistance = 0.15;
+    m_creepDistance = 0.025;
     m_creepVelocity = 0.05;
     
     m_rotationTolerance = 0.1;
@@ -29,6 +29,7 @@ PurePursuitController::PurePursuitController()
     
     m_activeIndex = 0;
     m_goalIndex = 0;
+    m_lookaheadCurvatureGain = 1.5;
     m_isFirstCompute = true;
 }
 
@@ -277,16 +278,41 @@ void PurePursuitController::computeCommand(double currentX, double currentY, dou
         return;
     }
 
-    // 3. Dynamic Lookahead Calculation
+    // 3. Dynamic Lookahead Calculation (Velocity & Curvature Adaptive)
     double absVel = std::abs(currentLinearVel);
     double maxVelScaled = m_maxLinearVelocity * m_velocityFactor;
     double dynamicLookahead = m_minLookahead;
     
+    // Base Lookahead based on speed
     if (absVel > maxVelScaled)
     {
         dynamicLookahead = m_minLookahead + (m_kla * (absVel - maxVelScaled));
     }
     dynamicLookahead = std::clamp(dynamicLookahead, m_minLookahead, m_maxLookahead);
+
+    // Curvature Adaptation: Scan ahead to find the sharpest curve in the lookahead window
+    double maxCurvature = 0.0;
+    double searchDist = 0.0;
+    size_t searchIndex = m_activeIndex;
+
+    while (searchIndex < m_path.size() - 1 && searchDist < dynamicLookahead)
+    {
+        if (std::abs(m_path[searchIndex].curvature) > maxCurvature)
+        {
+            maxCurvature = std::abs(m_path[searchIndex].curvature);
+        }
+        
+        searchDist += calculateDistance(m_path[searchIndex].x, m_path[searchIndex].y, m_path[searchIndex + 1].x, m_path[searchIndex + 1].y);
+        searchIndex++;
+    }
+
+    // Shrink the lookahead distance based on the upcoming curvature
+    if (maxCurvature > 1e-4)
+    {
+        // Formula: Ld = Ld_base / (1 + (Gain * Curvature))
+        dynamicLookahead = dynamicLookahead / (1.0 + (m_lookaheadCurvatureGain * maxCurvature));
+        dynamicLookahead = std::clamp(dynamicLookahead, m_minLookahead, m_maxLookahead);
+    }
 
     // 4. Exact Lookahead Point Extraction
     // double locus = 0.0;
@@ -389,4 +415,9 @@ void PurePursuitController::setDecelerationRadius(double radius)
 void PurePursuitController::setMinTurnReduction(double reduction)
 {
     (void)reduction;
+}
+
+void PurePursuitController::setLookaheadCurvatureGain(double gain)
+{
+    m_lookaheadCurvatureGain = gain;
 }

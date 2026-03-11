@@ -17,21 +17,23 @@ GraphNavigatorNode::GraphNavigatorNode() : Node("graph_navigator_node"), m_contr
     m_robotBaseFrame = this->declare_parameter("robot_base_frame", "base_link");
 
     // Controller Parameters
-    double maxLinearVelocity  = this->declare_parameter("max_linear_velocity", 0.5);
-    double minLinearVelocity  = this->declare_parameter("min_linear_velocity", 0.05);
-    double maxAngularVelocity = this->declare_parameter("max_angular_velocity", 2.0);
-    double minLookahead       = this->declare_parameter("min_lookahead", 0.5);
-    double maxLookahead       = this->declare_parameter("max_lookahead", 1.5);
-    double decelerationRadius = this->declare_parameter("deceleration_radius", 1.0);
-    double maxLinearAcc  = this->declare_parameter("max_linear_acceleration", 0.5);
-    double maxLinearDec  = this->declare_parameter("max_linear_deceleration", 0.5);
-    double maxLateralAcc = this->declare_parameter("max_lateral_acceleration", 0.8);
-    std::string graphmlPath   = this->declare_parameter("graphml_path", "data/path.graphml");
+    double maxLinearVelocity      = this->declare_parameter("max_linear_velocity", 0.5);
+    double minLinearVelocity      = this->declare_parameter("min_linear_velocity", 0.05);
+    double maxAngularVelocity     = this->declare_parameter("max_angular_velocity", 2.0);
+    double minLookahead           = this->declare_parameter("min_lookahead", 0.5);
+    double maxLookahead           = this->declare_parameter("max_lookahead", 1.5);
+    double decelerationRadius     = this->declare_parameter("deceleration_radius", 1.0);
+    double maxLinearAcc           = this->declare_parameter("max_linear_acceleration", 0.5);
+    double maxLinearDec           = this->declare_parameter("max_linear_deceleration", 0.5);
+    double maxLateralAcc          = this->declare_parameter("max_lateral_acceleration", 0.8);
+    double lookaheadCurvatureGain = this->declare_parameter("lookahead_curvature_gain", 1.5);
+    std::string graphmlPath       = this->declare_parameter("graphml_path", "data/path.graphml");
 
     m_controller.setVelocityLimits(maxLinearVelocity, minLinearVelocity, maxAngularVelocity);
     m_controller.setLookaheadParams(minLookahead, maxLookahead, 0.5, 0.8);
     m_controller.setDecelerationParams(decelerationRadius, 0.15, 0.05);
     m_controller.setKinematicLimits(maxLinearAcc, maxLinearDec, maxLateralAcc);
+    m_controller.setLookaheadCurvatureGain(lookaheadCurvatureGain);
 
     // TF2 Setup 
     m_tfBuffer   = std::make_shared<tf2_ros::Buffer>(this->get_clock());
@@ -215,6 +217,10 @@ rcl_interfaces::msg::SetParametersResult GraphNavigatorNode::parametersCallback(
         else if (param.get_name() == "max_angular_velocity" && param.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE)
         {
             m_controller.setMaxAngularVelocity(param.as_double());
+        }
+        else if (param.get_name() == "lookahead_curvature_gain" && param.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE)
+        {
+            m_controller.setLookaheadCurvatureGain(param.as_double());
         }
         else if (param.get_name() == "max_linear_acceleration" || param.get_name() == "max_linear_deceleration" || param.get_name() == "max_lateral_acceleration")
         {

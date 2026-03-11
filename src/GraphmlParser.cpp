@@ -1,6 +1,4 @@
 #include "GraphmlParser.hpp"
-#include <iostream>
-#include <sstream>
 
 GraphmlParser::GraphmlParser()
 {
